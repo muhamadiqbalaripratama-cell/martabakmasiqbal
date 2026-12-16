@@ -38,6 +38,7 @@ const MESSAGES: Record<string, string> = {
   wrong_password: 'Password lama salah.',
   password_too_short: 'Password baru minimal 8 karakter.',
   unauthorized: 'Sesi berakhir, silakan login lagi.',
+  market_unavailable: 'Pasar tidak ditemukan atau data candle tidak bisa diambil.',
 };
 
 export function errorText(e: unknown): string {
@@ -96,4 +97,53 @@ export type Notification = {
   status: 'sent' | 'failed' | 'skipped';
   error: string | null;
   created_at: string;
+};
+
+export type Strategy = {
+  id: number;
+  asset_id: number;
+  symbol: string;
+  asset_name: string;
+  timeframe: string;
+  source: 'binance' | 'hyperliquid';
+  market: string;
+  const_val: number;
+  atr_mult: number;
+  note: string | null;
+  active: number;
+  last_bar_t: number | null;
+  last_checked_at: string | null;
+  last_error: string | null;
+  signal_count: number;
+  last_signal: { side: 'BUY' | 'SELL'; entry: number; tp: number; sl: number | null; bar_time: string } | null;
+};
+
+export type SignalRow = {
+  id: number;
+  strategy_id: number;
+  symbol: string;
+  timeframe: string;
+  source: 'binance' | 'hyperliquid';
+  market: string;
+  bar_time: string;
+  side: 'BUY' | 'SELL';
+  entry: number;
+  level: number;
+  tp: number;
+  sl: number | null;
+  status: 'sent' | 'failed' | 'skipped';
+  created_at: string;
+};
+
+export type Preview = {
+  market: string;
+  candles: number;
+  from: string;
+  last_close_at: string;
+  last_close: number;
+  waiting_for: 'BUY' | 'SELL';
+  swing_high: number | null;
+  swing_low: number | null;
+  atr: number | null;
+  signals: { side: 'BUY' | 'SELL'; bar_time: string; close_at: string; entry: number; level: number; tp: number; sl: number | null }[];
 };

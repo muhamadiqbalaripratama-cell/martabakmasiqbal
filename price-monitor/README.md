@@ -127,6 +127,26 @@ Catatan: Take profit
 23 Okt 2026 14:05 WIB
 ```
 
+## Sinyal SMC (dari Pine Script)
+
+Menu **Admin → Sinyal SMC** menjalankan logika BUY/SELL dari Pine Script
+"SMC Restore + Fibo + Alert Full" langsung di server, jadi **tidak perlu TradingView berbayar**
+(webhook). Kodenya ada di `backend/src/smc.ts`.
+
+- Data candle diambil dari **Binance spot** (mis. `BTCUSDT`) atau **Hyperliquid perp** (mis. `BTC`).
+  Emas memakai PAXG (token emas), karena kedua bursa tidak punya XAUUSD.
+- Sinyal dihitung saat candle **tutup**, sama seperti alert `once per bar close`. WA berisi entry
+  (close), TP, SL, dan swing yang ditembus.
+- Sama seperti script aslinya: SELL kalau close menembus ke bawah swing low terakhir (pivot 5/5),
+  BUY kalau close menembus ke atas swing high terakhir, bergantian. TP = (√level ± constant)²,
+  SL = low − ATR(14) × multiplier (BUY) / high + ATR(14) × multiplier (SELL).
+- Garis Fibonacci dan kotak OB/FVG di script hanya gambar di chart, tidak memicu alert, jadi tidak ikut.
+- Tombol **Riwayat** menampilkan sinyal yang muncul di ±1000 candle terakhir. Cocokkan dengan chart
+  TradingView yang memakai **bursa dan timeframe yang sama** (mis. `BINANCE:BTCUSDT`, 1 jam).
+  Bursa berbeda = candle berbeda = sinyal bisa berbeda.
+- Sinyal lama tidak dikirim. Setelah disimpan, diaktifkan ulang, atau diubah, WA hanya dikirim
+  untuk candle yang tutup sesudahnya.
+
 ## Update aplikasi
 
 ```bash

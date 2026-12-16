@@ -132,6 +132,41 @@ export async function ensureSchema(): Promise<void> {
       FOREIGN KEY (asset_id) REFERENCES assets(id) ON DELETE SET NULL,
       INDEX idx_created (created_at)
     ) ${TABLE_OPTS}`);
+  // Sinyal SMC (terjemahan Pine Script, lihat smc.ts). last_bar_t = waktu buka candle
+  // tutup terakhir yang sudah diperiksa (ms), supaya tiap candle hanya diproses sekali.
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS strategies (
+      id              INT          NOT NULL AUTO_INCREMENT PRIMARY KEY,
+      asset_id        INT          NOT NULL,
+      timeframe       VARCHAR(8)   NOT NULL,
+      source          ENUM('binance', 'hyperliquid') NOT NULL,
+      market          VARCHAR(32)  NOT NULL,
+      const_val       DOUBLE       NOT NULL DEFAULT 0.155,
+      atr_mult        DOUBLE       NOT NULL DEFAULT 1.5,
+      note            VARCHAR(255) NULL,
+      active          TINYINT(1)   NOT NULL DEFAULT 1,
+      last_bar_t      BIGINT       NULL,
+      last_checked_at DATETIME     NULL,
+      last_error      VARCHAR(512) NULL,
+      created_at      TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (asset_id) REFERENCES assets(id) ON DELETE CASCADE
+    ) ${TABLE_OPTS}`);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS signals (
+      id           INT          NOT NULL AUTO_INCREMENT PRIMARY KEY,
+      strategy_id  INT          NOT NULL,
+      bar_time     DATETIME     NOT NULL,
+      side         ENUM('BUY', 'SELL') NOT NULL,
+      entry        DOUBLE       NOT NULL,
+      level        DOUBLE       NOT NULL,
+      tp           DOUBLE       NOT NULL,
+      sl           DOUBLE       NULL,
+      status       ENUM('sent', 'failed', 'skipped') NOT NULL,
+      created_at   DATETIME     NOT NULL,
+      UNIQUE KEY uniq_bar (strategy_id, bar_time, side),
+      FOREIGN KEY (strategy_id) REFERENCES strategies(id) ON DELETE CASCADE,
+      INDEX idx_created (created_at)
+    ) ${TABLE_OPTS}`);
   await pool.query(`
     CREATE TABLE IF NOT EXISTS settings (
       k  VARCHAR(64)   NOT NULL PRIMARY KEY,

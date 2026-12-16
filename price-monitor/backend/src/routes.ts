@@ -6,6 +6,8 @@ import { activePhones, conditionMet, logNotification, monitorState, runOnce, typ
 import { chooseFeed, FeedError, saveFeed, type FeedMode } from './feeds';
 import { fetchCoinGecko, searchCoins } from './prices';
 import { getFonnteToken, normalizePhone, sendWhatsApp } from './whatsapp';
+import { INTERVALS, type CandleSource } from './candles';
+import { defaultMarket, previewStrategy } from './strategies';
 
 // Bungkus handler async supaya error masuk ke handler error Express.
 const h =
@@ -412,5 +414,142 @@ adminRouter.post(
   h(async (_req, res) => {
     await runOnce();
     res.json({ ok: true, last_error: monitorState.lastError });
+  }),
+);
+
+// ─── Sinyal SMC (Pine Script) ────────────────────────────────────────
+
+const SOURCES: CandleSource[] = ['binance', 'hyperliquid'];
+
+async function parseStrategy(body: Record<string, unknown>) {
+  const assetId = toId(body.asset_id);
+  const timeframe = String(body.timeframe ?? '');
+  const source = String(body.source ?? '') as CandleSource;
+  const constVal = Number(body.const_val ?? 0.155);
+  const atrMult = Number(body.atr_mult ?? 1.5);
+  const note = body.note ? String(body.note).trim().slice(0, 255) : null;
+  const marketIn = String(body.market ?? '').trim().toUpperCase();
+  if (!assetId || !INTERVALS[timeframe] || !SOURCES.includes(source)) return null;
+  if (!Number.isFinite(constVal) || constVal < 0 || constVal > 1000) return null;
+  if (!Number.isFinite(atrMult) || atrMult < 0 || atrMult > 100) return null;
+  if (marketIn && !/^[A-Z0-9]{2,32}$/.test(marketIn)) return null;
+  const [rows] = await pool.query<RowDataPacket[]>('SELECT symbol, source, binance_symbol, hl_coin FROM assets WHERE id = ?', [assetId]);
+  if (!rows[0]) return null;
+  const market = marketIn || defaultMarket(rows[0] as Parameters<typeof defaultMarket>[0], source);
+  return { assetId, timeframe, source, market, constVal, atrMult, note };
+}
+
+// Pastikan pasar benar-benar ada dan punya data candle sebelum disimpan.
+async function checkMarket(p: NonNullable<Awaited<ReturnType<typeof parseStrategy>>>, res: Response) {
+  try {
+    return await previewStrategy(p);
+  } catch (e) {
+    const detail = e instanceof Error ? e.message : String(e);
+    res.status(400).json({ error: 'market_unavailable', detail: `${p.market} di ${p.source === 'binance' ? 'Binance' : 'Hyperliquid'}: ${detail}` });
+    return null;
+  }
+}
+
+adminRouter.get(
+  '/strategies',
+  h(async (_req, res) => {
+    const [rows] = await pool.query<RowDataPacket[]>(
+      `SELECT s.*, a.symbol, a.name AS asset_name,
+              (SELECT COUNT(*) FROM signals g WHERE g.strategy_id = s.id) AS signal_count
+         FROM strategies s JOIN assets a ON a.id = s.asset_id
+        ORDER BY s.active DESC, s.id DESC`,
+    );
+    const [last] = await pool.query<RowDataPacket[]>(
+      `SELECT g.* FROM signals g JOIN (SELECT strategy_id, MAX(id) AS id FROM signals GROUP BY strategy_id) m ON m.id = g.id`,
+    );
+    const lastBy = new Map(last.map((g) => [g.strategy_id, { side: g.side, entry: g.entry, tp: g.tp, sl: g.sl, bar_time: isoUtc(g.bar_time) }]));
+    res.json({
+      strategies: rows.map((r) => ({
+        ...r,
+        last_bar_t: r.last_bar_t === null ? null : Number(r.last_bar_t),
+        last_checked_at: isoUtc(r.last_checked_at),
+        created_at: isoUtc(r.created_at),
+        last_signal: lastBy.get(r.id) ?? null,
+      })),
+    });
+  }),
+);
+
+adminRouter.post(
+  '/strategies/preview',
+  h(async (req, res) => {
+    const p = await parseStrategy(req.body ?? {});
+    if (!p) return res.status(400).json({ error: 'invalid_input' });
+    const r = await checkMarket(p, res);
+    if (r) res.json({ market: p.market, ...r });
+  }),
+);
+
+adminRouter.post(
+  '/strategies',
+  h(async (req, res) => {
+    const p = await parseStrategy(req.body ?? {});
+    if (!p) return res.status(400).json({ error: 'invalid_input' });
+    if (!(await checkMarket(p, res))) return;
+    const [r] = await pool.query<ResultSetHeader>(
+      'INSERT INTO strategies (asset_id, timeframe, source, market, const_val, atr_mult, note) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      [p.assetId, p.timeframe, p.source, p.market, p.constVal, p.atrMult, p.note],
+    );
+    res.json({ id: r.insertId, market: p.market });
+  }),
+);
+
+adminRouter.put(
+  '/strategies/:id',
+  h(async (req, res) => {
+    const id = toId(req.params.id);
+    const p = await parseStrategy(req.body ?? {});
+    if (!id || !p) return res.status(400).json({ error: 'invalid_input' });
+    if (!(await checkMarket(p, res))) return;
+    // Pengaturan berubah → mulai dari candle berikutnya (sinyal lama tidak dikirim).
+    await pool.query(
+      `UPDATE strategies SET asset_id = ?, timeframe = ?, source = ?, market = ?, const_val = ?, atr_mult = ?, note = ?,
+              last_bar_t = NULL, last_error = NULL WHERE id = ?`,
+      [p.assetId, p.timeframe, p.source, p.market, p.constVal, p.atrMult, p.note, id],
+    );
+    res.json({ ok: true, market: p.market });
+  }),
+);
+
+adminRouter.patch(
+  '/strategies/:id',
+  h(async (req, res) => {
+    const id = toId(req.params.id);
+    if (!id || typeof req.body?.active !== 'boolean') return res.status(400).json({ error: 'invalid_input' });
+    // Diaktifkan lagi → mulai dari candle berikutnya.
+    await pool.query(
+      `UPDATE strategies SET active = ?, last_bar_t = IF(? = 1, NULL, last_bar_t), last_error = NULL WHERE id = ?`,
+      [req.body.active ? 1 : 0, req.body.active ? 1 : 0, id],
+    );
+    res.json({ ok: true });
+  }),
+);
+
+adminRouter.delete(
+  '/strategies/:id',
+  h(async (req, res) => {
+    const id = toId(req.params.id);
+    if (!id) return res.status(400).json({ error: 'bad_id' });
+    await pool.query('DELETE FROM strategies WHERE id = ?', [id]);
+    res.json({ ok: true });
+  }),
+);
+
+adminRouter.get(
+  '/signals',
+  h(async (req, res) => {
+    const limit = Math.min(500, Math.max(1, Number(req.query.limit) || 100));
+    const [rows] = await pool.query<RowDataPacket[]>(
+      `SELECT g.*, s.timeframe, s.source, s.market, a.symbol
+         FROM signals g JOIN strategies s ON s.id = g.strategy_id JOIN assets a ON a.id = s.asset_id
+        ORDER BY g.id DESC LIMIT ?`,
+      [limit],
+    );
+    res.json({ signals: rows.map((r) => ({ ...r, bar_time: isoUtc(r.bar_time), created_at: isoUtc(r.created_at) })) });
   }),
 );

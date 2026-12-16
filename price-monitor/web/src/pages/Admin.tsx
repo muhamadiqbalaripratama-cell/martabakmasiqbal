@@ -4,12 +4,14 @@ import { AssetsAdmin } from './AssetsAdmin';
 import { History } from './History';
 import { Recipients } from './Recipients';
 import { Settings } from './Settings';
+import { Signals } from './Signals';
 import { Targets } from './Targets';
 
 export type User = { id: number; username: string };
 
 const TABS = [
   ['targets', 'Target Harga'],
+  ['signals', 'Sinyal SMC'],
   ['assets', 'Aset'],
   ['recipients', 'Penerima WA'],
   ['history', 'Riwayat Notifikasi'],
@@ -44,6 +46,7 @@ export function Admin({ tab, onUser }: { tab: string; onUser: (u: User | null) =
         ))}
       </nav>
       {active === 'targets' && <Targets onExpired={expired} />}
+      {active === 'signals' && <Signals onExpired={expired} />}
       {active === 'assets' && <AssetsAdmin onExpired={expired} />}
       {active === 'recipients' && <Recipients onExpired={expired} />}
       {active === 'history' && <History onExpired={expired} />}

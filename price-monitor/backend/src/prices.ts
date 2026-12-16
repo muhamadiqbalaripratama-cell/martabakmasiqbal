@@ -9,8 +9,8 @@ const CG_PRO = process.env.COINGECKO_PLAN === 'pro';
 const COINGECKO_BASE =
   process.env.COINGECKO_BASE_URL || (CG_PRO ? 'https://pro-api.coingecko.com/api/v3' : 'https://api.coingecko.com/api/v3');
 const GOLD_API_URL = process.env.GOLD_API_URL || 'https://api.gold-api.com/price/XAU';
-const BINANCE_BASE = process.env.BINANCE_BASE_URL || 'https://api.binance.com';
-const HYPERLIQUID_URL = process.env.HYPERLIQUID_URL || 'https://api.hyperliquid.xyz/info';
+export const BINANCE_BASE = process.env.BINANCE_BASE_URL || 'https://api.binance.com';
+export const HYPERLIQUID_URL = process.env.HYPERLIQUID_URL || 'https://api.hyperliquid.xyz/info';
 const TIMEOUT_MS = 15_000;
 
 export type Quote = { price: number; change24h: number | null };
@@ -37,7 +37,7 @@ function errorDetail(text: string): string {
   return text.replace(/\s+/g, ' ').slice(0, 120);
 }
 
-async function getJson(url: string, init?: { method: 'POST'; body: unknown }): Promise<unknown> {
+export async function getJson(url: string, init?: { method: 'POST'; body: unknown }): Promise<unknown> {
   const headers: Record<string, string> = { accept: 'application/json', 'user-agent': 'price-monitor/0.2' };
   if (url.startsWith(COINGECKO_BASE) && process.env.COINGECKO_API_KEY) {
     headers[CG_PRO ? 'x-cg-pro-api-key' : 'x-cg-demo-api-key'] = process.env.COINGECKO_API_KEY;

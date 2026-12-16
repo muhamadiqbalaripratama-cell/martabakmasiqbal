@@ -3,6 +3,7 @@ import type { RowDataPacket } from 'mysql2';
 import { pool } from './db';
 import { resolvePendingFeeds } from './feeds';
 import { fetchBinance, fetchCoinGecko, fetchCoinImages, fetchGold, fetchHyperliquid, HttpError, type Quote } from './prices';
+import { checkStrategies } from './strategies';
 import { sendWhatsApp } from './whatsapp';
 
 const INTERVAL_SEC = Math.max(10, Number(process.env.PRICE_INTERVAL_SEC) || 20);
@@ -297,6 +298,7 @@ async function prune(): Promise<void> {
   lastPrune = Date.now();
   await pool.query('DELETE FROM price_history WHERE ts < DATE_SUB(UTC_TIMESTAMP(), INTERVAL ? DAY)', [HISTORY_DAYS]);
   await pool.query('DELETE FROM notifications WHERE created_at < DATE_SUB(UTC_TIMESTAMP(), INTERVAL 365 DAY)');
+  await pool.query('DELETE FROM signals WHERE created_at < DATE_SUB(UTC_TIMESTAMP(), INTERVAL 365 DAY)');
   await pool.query('DELETE FROM sessions WHERE expires_at <= UTC_TIMESTAMP()');
 }
 
@@ -319,6 +321,11 @@ export async function runOnce(): Promise<void> {
     }
     // Tetap cek target untuk harga yang berhasil diperbarui.
     await checkAlerts();
+    try {
+      await checkStrategies();
+    } catch (e) {
+      console.warn('[smc]', errText(e));
+    }
     await fillCoinImages();
     await prune();
     monitorState.lastError = priceError;
