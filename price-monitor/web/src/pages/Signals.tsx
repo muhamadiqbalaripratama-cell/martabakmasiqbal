@@ -197,7 +197,7 @@ export function Signals({ onExpired }: { onExpired: () => void }) {
           </div>
           <div className="field">
             <label>Pasar</label>
-            <input className="input" placeholder={autoMarket ? `otomatis: ${autoMarket}` : 'otomatis'} value={form.market} onChange={(e) => setForm({ ...form, market: e.target.value.toUpperCase() })} />
+            <input className="input" placeholder={autoMarket ? `otomatis: ${autoMarket}` : 'otomatis'} value={form.market} onChange={(e) => setForm({ ...form, market: form.source === 'binance' ? e.target.value.toUpperCase() : e.target.value.trim() })} />
           </div>
           <div className="field">
             <label>Math Constant</label>

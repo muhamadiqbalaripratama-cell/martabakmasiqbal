@@ -428,11 +428,13 @@ async function parseStrategy(body: Record<string, unknown>) {
   const constVal = Number(body.const_val ?? 0.155);
   const atrMult = Number(body.atr_mult ?? 1.5);
   const note = body.note ? String(body.note).trim().slice(0, 255) : null;
-  const marketIn = String(body.market ?? '').trim().toUpperCase();
+  // Binance selalu huruf besar; Hyperliquid punya nama dengan huruf kecil (mis. kPEPE).
+  const rawMarket = String(body.market ?? '').trim();
+  const marketIn = body.source === 'binance' ? rawMarket.toUpperCase() : rawMarket;
   if (!assetId || !INTERVALS[timeframe] || !SOURCES.includes(source)) return null;
   if (!Number.isFinite(constVal) || constVal < 0 || constVal > 1000) return null;
   if (!Number.isFinite(atrMult) || atrMult < 0 || atrMult > 100) return null;
-  if (marketIn && !/^[A-Z0-9]{2,32}$/.test(marketIn)) return null;
+  if (marketIn && !/^[A-Za-z0-9]{2,32}$/.test(marketIn)) return null;
   const [rows] = await pool.query<RowDataPacket[]>('SELECT symbol, source, binance_symbol, hl_coin FROM assets WHERE id = ?', [assetId]);
   if (!rows[0]) return null;
   const market = marketIn || defaultMarket(rows[0] as Parameters<typeof defaultMarket>[0], source);
