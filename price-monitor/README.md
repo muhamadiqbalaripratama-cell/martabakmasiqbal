@@ -147,6 +147,25 @@ Menu **Admin → Sinyal SMC** menjalankan logika BUY/SELL dari Pine Script
 - Sinyal lama tidak dikirim. Setelah disimpan, diaktifkan ulang, atau diubah, WA hanya dikirim
   untuk candle yang tutup sesudahnya.
 
+### SMC Retest Pro BTC (script kedua)
+
+Di form yang sama pilih **SMC Retest Pro**. Logika strategy "SMC Retest Pro BTC" (Pine v6) ada di
+`backend/src/smcPro.ts`. Script ini dibuat untuk **BTC 1 jam** (`BINANCE:BTCUSDT`).
+
+- Setup: candle kuat (body ≥ ATR × 0,5) menembus struktur searah tren 4 jam (close vs EMA 20 di
+  candle 4 jam yang sudah tutup). Mode **Breakout** (bawaan) langsung entry di candle itu; mode
+  **Retest** menunggu harga kembali ke zona Fibonacci 0,5–0,786 lalu candle konfirmasi.
+- SL = swing ± ATR × buffer, TP = Risk Reward × jarak SL. Sinyal dilewati kalau SL terlalu jauh
+  (> 4 ATR) atau fee terlalu besar dibanding risiko.
+- Ada dua jenis WA: **entry** (saat candle sinyal tutup) dan **posisi selesai** (PROFIT/LOSS saat
+  TP atau SL kena). Sinyal baru hanya muncul kalau tidak ada posisi berjalan, sama seperti strategy
+  di TradingView.
+- Hasil PROFIT/LOSS meniru Strategy Tester TradingView: order terisi di open candle berikutnya
+  (+ slippage 20 tick), TP/SL dicek di dalam candle, fee 0,05% per sisi.
+- WA posisi selesai hanya dikirim untuk entry yang terjadi setelah sinyal diaktifkan.
+- Filter ADX, jam trading (WIB), akhir pekan, FVG, dan geser SL ke entry ada di **Pengaturan lanjutan**.
+  `riskPct` (ukuran posisi) tidak dipakai karena website hanya mengirim sinyal, bukan order.
+
 ## Update aplikasi
 
 ```bash

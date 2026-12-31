@@ -7,7 +7,8 @@ import { chooseFeed, FeedError, saveFeed, type FeedMode } from './feeds';
 import { fetchCoinGecko, searchCoins } from './prices';
 import { getFonnteToken, normalizePhone, sendWhatsApp } from './whatsapp';
 import { INTERVALS, type CandleSource } from './candles';
-import { defaultMarket, previewStrategy } from './strategies';
+import { defaultMarket, previewStrategy, type StrategyKind } from './strategies';
+import { normalizeProParams } from './smcPro';
 
 // Bungkus handler async supaya error masuk ke handler error Express.
 const h =
@@ -431,6 +432,12 @@ async function parseStrategy(body: Record<string, unknown>) {
   // Binance selalu huruf besar; Hyperliquid punya nama dengan huruf kecil (mis. kPEPE).
   const rawMarket = String(body.market ?? '').trim();
   const marketIn = body.source === 'binance' ? rawMarket.toUpperCase() : rawMarket;
+  const kind: StrategyKind = body.kind === 'pro' ? 'pro' : 'smc';
+  const params = normalizeProParams(body.params);
+  // Timeframe besar harus ≥ timeframe chart dan kelipatannya.
+  if (kind === 'pro' && params.use_htf && INTERVALS[timeframe] && (INTERVALS[params.htf] < INTERVALS[timeframe] || INTERVALS[params.htf] % INTERVALS[timeframe] !== 0)) {
+    return 'bad_htf' as const;
+  }
   if (!assetId || !INTERVALS[timeframe] || !SOURCES.includes(source)) return null;
   if (!Number.isFinite(constVal) || constVal < 0 || constVal > 1000) return null;
   if (!Number.isFinite(atrMult) || atrMult < 0 || atrMult > 100) return null;
@@ -438,11 +445,13 @@ async function parseStrategy(body: Record<string, unknown>) {
   const [rows] = await pool.query<RowDataPacket[]>('SELECT symbol, source, binance_symbol, hl_coin FROM assets WHERE id = ?', [assetId]);
   if (!rows[0]) return null;
   const market = marketIn || defaultMarket(rows[0] as Parameters<typeof defaultMarket>[0], source);
-  return { assetId, timeframe, source, market, constVal, atrMult, note };
+  return { assetId, timeframe, source, market, constVal, atrMult, note, kind, params };
 }
 
 // Pastikan pasar benar-benar ada dan punya data candle sebelum disimpan.
-async function checkMarket(p: NonNullable<Awaited<ReturnType<typeof parseStrategy>>>, res: Response) {
+type ParsedStrategy = Exclude<Awaited<ReturnType<typeof parseStrategy>>, null | 'bad_htf'>;
+
+async function checkMarket(p: ParsedStrategy, res: Response) {
   try {
     return await previewStrategy(p);
   } catch (e) {
@@ -450,6 +459,20 @@ async function checkMarket(p: NonNullable<Awaited<ReturnType<typeof parseStrateg
     res.status(400).json({ error: 'market_unavailable', detail: `${p.market} di ${p.source === 'binance' ? 'Binance' : 'Hyperliquid'}: ${detail}` });
     return null;
   }
+}
+
+// Kirim error kalau isian tidak valid; selain itu kembalikan hasil parse.
+async function parseOrFail(body: Record<string, unknown>, res: Response): Promise<ParsedStrategy | null> {
+  const p = await parseStrategy(body);
+  if (p === 'bad_htf') {
+    res.status(400).json({ error: 'bad_htf' });
+    return null;
+  }
+  if (!p) {
+    res.status(400).json({ error: 'invalid_input' });
+    return null;
+  }
+  return p;
 }
 
 adminRouter.get(
@@ -464,11 +487,18 @@ adminRouter.get(
     const [last] = await pool.query<RowDataPacket[]>(
       `SELECT g.* FROM signals g JOIN (SELECT strategy_id, MAX(id) AS id FROM signals GROUP BY strategy_id) m ON m.id = g.id`,
     );
-    const lastBy = new Map(last.map((g) => [g.strategy_id, { side: g.side, entry: g.entry, tp: g.tp, sl: g.sl, bar_time: isoUtc(g.bar_time) }]));
+    const lastBy = new Map(
+      last.map((g) => [
+        g.strategy_id,
+        { side: g.side, event: g.event, result: g.result, entry: g.entry, exit_price: g.exit_price, tp: g.tp, sl: g.sl, bar_time: isoUtc(g.bar_time) },
+      ]),
+    );
     res.json({
       strategies: rows.map((r) => ({
         ...r,
         last_bar_t: r.last_bar_t === null ? null : Number(r.last_bar_t),
+        started_t: r.started_t === null ? null : Number(r.started_t),
+        params: r.kind === 'pro' ? normalizeProParams(r.params ? JSON.parse(r.params) : {}) : null,
         last_checked_at: isoUtc(r.last_checked_at),
         created_at: isoUtc(r.created_at),
         last_signal: lastBy.get(r.id) ?? null,
@@ -480,8 +510,8 @@ adminRouter.get(
 adminRouter.post(
   '/strategies/preview',
   h(async (req, res) => {
-    const p = await parseStrategy(req.body ?? {});
-    if (!p) return res.status(400).json({ error: 'invalid_input' });
+    const p = await parseOrFail(req.body ?? {}, res);
+    if (!p) return;
     const r = await checkMarket(p, res);
     if (r) res.json({ market: p.market, ...r });
   }),
@@ -490,12 +520,12 @@ adminRouter.post(
 adminRouter.post(
   '/strategies',
   h(async (req, res) => {
-    const p = await parseStrategy(req.body ?? {});
-    if (!p) return res.status(400).json({ error: 'invalid_input' });
+    const p = await parseOrFail(req.body ?? {}, res);
+    if (!p) return;
     if (!(await checkMarket(p, res))) return;
     const [r] = await pool.query<ResultSetHeader>(
-      'INSERT INTO strategies (asset_id, timeframe, source, market, const_val, atr_mult, note) VALUES (?, ?, ?, ?, ?, ?, ?)',
-      [p.assetId, p.timeframe, p.source, p.market, p.constVal, p.atrMult, p.note],
+      'INSERT INTO strategies (asset_id, timeframe, source, market, const_val, atr_mult, kind, params, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      [p.assetId, p.timeframe, p.source, p.market, p.constVal, p.atrMult, p.kind, p.kind === 'pro' ? JSON.stringify(p.params) : null, p.note],
     );
     res.json({ id: r.insertId, market: p.market });
   }),
@@ -505,14 +535,15 @@ adminRouter.put(
   '/strategies/:id',
   h(async (req, res) => {
     const id = toId(req.params.id);
-    const p = await parseStrategy(req.body ?? {});
-    if (!id || !p) return res.status(400).json({ error: 'invalid_input' });
+    if (!id) return res.status(400).json({ error: 'invalid_input' });
+    const p = await parseOrFail(req.body ?? {}, res);
+    if (!p) return;
     if (!(await checkMarket(p, res))) return;
     // Pengaturan berubah → mulai dari candle berikutnya (sinyal lama tidak dikirim).
     await pool.query(
-      `UPDATE strategies SET asset_id = ?, timeframe = ?, source = ?, market = ?, const_val = ?, atr_mult = ?, note = ?,
-              last_bar_t = NULL, last_error = NULL WHERE id = ?`,
-      [p.assetId, p.timeframe, p.source, p.market, p.constVal, p.atrMult, p.note, id],
+      `UPDATE strategies SET asset_id = ?, timeframe = ?, source = ?, market = ?, const_val = ?, atr_mult = ?, kind = ?, params = ?,
+              note = ?, last_bar_t = NULL, started_t = NULL, last_error = NULL WHERE id = ?`,
+      [p.assetId, p.timeframe, p.source, p.market, p.constVal, p.atrMult, p.kind, p.kind === 'pro' ? JSON.stringify(p.params) : null, p.note, id],
     );
     res.json({ ok: true, market: p.market });
   }),
@@ -525,8 +556,9 @@ adminRouter.patch(
     if (!id || typeof req.body?.active !== 'boolean') return res.status(400).json({ error: 'invalid_input' });
     // Diaktifkan lagi → mulai dari candle berikutnya.
     await pool.query(
-      `UPDATE strategies SET active = ?, last_bar_t = IF(? = 1, NULL, last_bar_t), last_error = NULL WHERE id = ?`,
-      [req.body.active ? 1 : 0, req.body.active ? 1 : 0, id],
+      `UPDATE strategies SET active = ?, last_bar_t = IF(? = 1, NULL, last_bar_t),
+              started_t = IF(? = 1, NULL, started_t), last_error = NULL WHERE id = ?`,
+      [req.body.active ? 1 : 0, req.body.active ? 1 : 0, req.body.active ? 1 : 0, id],
     );
     res.json({ ok: true });
   }),

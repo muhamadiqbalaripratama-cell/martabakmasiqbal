@@ -167,6 +167,25 @@ export async function ensureSchema(): Promise<void> {
       FOREIGN KEY (strategy_id) REFERENCES strategies(id) ON DELETE CASCADE,
       INDEX idx_created (created_at)
     ) ${TABLE_OPTS}`);
+  // Jenis script (smc = "SMC Restore", pro = "SMC Retest Pro") + pengaturannya (JSON).
+  const stratCols: [string, string][] = [
+    ['kind', "VARCHAR(16) NOT NULL DEFAULT 'smc'"],
+    ['params', 'TEXT NULL'],
+    ['started_t', 'BIGINT NULL'],
+  ];
+  for (const [col, ddl] of stratCols) {
+    if (!(await hasColumn('strategies', col))) await pool.query(`ALTER TABLE strategies ADD COLUMN ${col} ${ddl}`);
+  }
+  // Kejadian: entry (sinyal) atau close (posisi selesai, khusus SMC Retest Pro).
+  if (!(await hasColumn('signals', 'event'))) {
+    await pool.query(`ALTER TABLE signals
+      ADD COLUMN event ENUM('entry', 'close') NOT NULL DEFAULT 'entry' AFTER side,
+      ADD COLUMN result ENUM('PROFIT', 'LOSS') NULL AFTER sl,
+      ADD COLUMN exit_price DOUBLE NULL AFTER result,
+      MODIFY level DOUBLE NULL,
+      ADD UNIQUE KEY uniq_event (strategy_id, bar_time, side, event)`);
+    await pool.query('ALTER TABLE signals DROP INDEX uniq_bar');
+  }
   await pool.query(`
     CREATE TABLE IF NOT EXISTS settings (
       k  VARCHAR(64)   NOT NULL PRIMARY KEY,
