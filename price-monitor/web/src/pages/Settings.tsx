@@ -45,7 +45,7 @@ export function Settings({ onExpired }: { onExpired: () => void }) {
     setBusy(true);
     setWaMsg(null);
     try {
-      await api('/admin/test-wa', { method: 'POST', body: testPhone ? { phone: testPhone } : {} });
+      await api('/admin/test-wa', { method: 'POST', body: testPhone.trim() ? { phone: testPhone.trim() } : {} });
       setWaMsg({ ok: true, text: 'Pesan tes dikirim. Cek WhatsApp.' });
     } catch (e) {
       err(e, setWaMsg);
@@ -98,14 +98,15 @@ export function Settings({ onExpired }: { onExpired: () => void }) {
         <div className="form-grid">
           <div className="field" style={{ gridColumn: 'span 2' }}>
             <label>Token Fonnte baru</label>
-            <input className="input" type="password" autoComplete="off" value={token} onChange={(e) => setToken(e.target.value)} placeholder="tempel token di sini" />
+            <input className="input" type="password" name="fonnte-token" autoComplete="new-password" value={token} onChange={(e) => setToken(e.target.value)} placeholder="tempel token di sini" />
           </div>
           <button className="btn btn-primary" disabled={busy || !token.trim()}>Simpan Token</button>
         </div>
         <div className="form-grid">
           <div className="field" style={{ gridColumn: 'span 2' }}>
             <label>Kirim pesan tes ke</label>
-            <input className="input num" inputMode="tel" value={testPhone} onChange={(e) => setTestPhone(e.target.value)} placeholder="kosongkan = semua penerima aktif" />
+            <input className="input num" inputMode="tel" name="test-wa-phone" autoComplete="off" value={testPhone} onChange={(e) => setTestPhone(e.target.value)} placeholder="kosongkan = semua penerima aktif" />
+            <span className="hint">Boleh beberapa nomor, pisahkan dengan koma.</span>
           </div>
           <button type="button" className="btn" disabled={busy} onClick={test}>Kirim Tes</button>
         </div>

@@ -43,7 +43,11 @@ const MESSAGES: Record<string, string> = {
 };
 
 export function errorText(e: unknown): string {
-  if (e instanceof ApiError) return MESSAGES[e.code] ?? e.detail ?? e.code;
+  if (e instanceof ApiError) {
+    if (e.code === 'invalid_phone' && e.detail && e.detail !== e.code)
+      return `Nomor WA tidak valid: “${e.detail}”. Tulis nomornya saja (9–15 angka), mis. 081234567890 atau +62 812-3456-7890.`;
+    return MESSAGES[e.code] ?? e.detail ?? e.code;
+  }
   return e instanceof Error ? e.message : String(e);
 }
 

@@ -5,7 +5,7 @@ import { getSetting, pool, setSetting } from './db';
 import { activePhones, conditionMet, logNotification, monitorState, runOnce, type AlertKind } from './monitor';
 import { chooseFeed, FeedError, saveFeed, type FeedMode } from './feeds';
 import { fetchCoinGecko, searchCoins } from './prices';
-import { getFonnteToken, normalizePhone, sendWhatsApp } from './whatsapp';
+import { getFonnteToken, normalizePhone, parsePhones, sendWhatsApp } from './whatsapp';
 import { INTERVALS, type CandleSource } from './candles';
 import { defaultMarket, previewStrategy, type StrategyKind } from './strategies';
 import { normalizeProParams } from './smcPro';
@@ -379,9 +379,10 @@ adminRouter.put(
 adminRouter.post(
   '/test-wa',
   h(async (req, res) => {
-    const single = req.body?.phone ? normalizePhone(String(req.body.phone)) : null;
-    if (req.body?.phone && !single) return res.status(400).json({ error: 'invalid_phone' });
-    const phones = single ? [single] : await activePhones();
+    const raw = String(req.body?.phone ?? '').trim();
+    const typed = parsePhones(raw);
+    if (typed.bad.length) return res.status(400).json({ error: 'invalid_phone', detail: typed.bad.join(', ') });
+    const phones = typed.phones.length ? typed.phones : await activePhones();
     const message = '✅ Tes notifikasi dari Pantau Harga. Kalau pesan ini masuk, notifikasi WA sudah siap.';
     const result = await sendWhatsApp(phones, message);
     await logNotification({

@@ -9,11 +9,29 @@ export async function getFonnteToken(): Promise<string> {
 }
 
 // "0812-3456-7890" / "+62 812..." → "6281234567890"
+// "+62 (0)812..." → "62812...", "0062 812..." → "62812...".
 export function normalizePhone(raw: string): string | null {
   let d = String(raw).replace(/[^\d]/g, '');
+  if (d.startsWith('00')) d = d.slice(2);
+  if (d.startsWith('620')) d = '62' + d.slice(3);
   if (d.startsWith('0')) d = '62' + d.slice(1);
   else if (d.startsWith('8')) d = '62' + d;
   return d.length >= 9 && d.length <= 16 ? d : null;
+}
+
+// Beberapa nomor dipisah koma / titik koma / baris baru.
+export function parsePhones(raw: string): { phones: string[]; bad: string[] } {
+  const phones: string[] = [];
+  const bad: string[] = [];
+  for (const part of String(raw).split(/[,;\n]+/)) {
+    const t = part.trim();
+    if (!t) continue;
+    const p = normalizePhone(t);
+    if (p) {
+      if (!phones.includes(p)) phones.push(p);
+    } else bad.push(t.slice(0, 40));
+  }
+  return { phones, bad };
 }
 
 export type SendResult = { ok: true } | { ok: false; error: string };
